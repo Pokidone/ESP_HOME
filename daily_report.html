@@ -152,20 +152,6 @@
     .badge.warn { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
     .badge.danger { background: rgba(239, 68, 68, 0.2); color: var(--danger); }
 
-    .stop-btn {
-      margin-top: 12px;
-      width: 100%;
-      padding: 10px;
-      border: none;
-      border-radius: 10px;
-      background: var(--danger);
-      color: white;
-      font-weight: 700;
-      font-size: 0.95rem;
-      cursor: pointer;
-      display: none;
-    }
-
     /* 7-Day Forecast Bars */
     .day-row {
       display: grid;
@@ -225,15 +211,14 @@
       <div class="hourly-scroll" id="hourlyList">Loading hourly forecast...</div>
     </div>
 
-    <!-- Middle: ESP32 Room Telemetry + Weekly Summary Stats -->
+    <!-- Middle: ESP32 Room Snapshot + Weekly Summary Stats -->
     <div class="mid-grid">
       <div class="card">
-        <h2>Room &amp; Alarm (ESP32-C3)</h2>
-        <div class="stat-row"><span>Alarm</span><span class="badge" id="alarmBadge">Checking...</span></div>
+        <h2>Room Snapshot (ESP32-C3)</h2>
+        <div class="stat-row"><span>Report Sent</span><span class="badge" id="sentBadge">--</span></div>
         <div class="stat-row"><span>Air Quality (MQ-135)</span><span class="badge" id="airBadge">--</span></div>
         <div class="stat-row"><span>Security System</span><span class="badge" id="armBadge">--</span></div>
         <div class="stat-row"><span>Radar Presence</span><span class="badge" id="radarBadge">--</span></div>
-        <button class="stop-btn" id="stopAlarmBtn" onclick="stopAlarm()">🔕 STOP RINGING ALARM</button>
       </div>
 
       <div class="card">
@@ -255,8 +240,6 @@
   <script>
     const LAT = 31.8145;
     const LON = 34.7795;
-    // Leave empty when hosted directly on the ESP32; or set e.g. "http://192.168.1.50" if opening locally
-    const ESP_BASE = "";
 
     function updateClock() {
       const now = new Date();
@@ -271,6 +254,42 @@
     }
     setInterval(updateClock, 1000);
     updateClock();
+
+    function loadEspStatsFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      const hasData = params.has('air') || params.has('armed') || params.has('sent');
+
+      const sentEl = document.getElementById('sentBadge');
+      const airEl = document.getElementById('airBadge');
+      const armEl = document.getElementById('armBadge');
+      const radEl = document.getElementById('radarBadge');
+
+      if (!hasData) {
+        sentEl.textContent = 'Open via Telegram';
+        sentEl.className = 'badge';
+        airEl.textContent = 'No Snapshot';
+        armEl.textContent = '--';
+        radEl.textContent = '--';
+        return;
+      }
+
+      sentEl.textContent = params.get('sent') || 'Just now';
+      sentEl.className = 'badge good';
+
+      const airPct = parseInt(params.get('air') ?? '0', 10);
+      const airLabel = airPct >= 75 ? 'Gas Alert' : (airPct >= 40 ? 'Moderate' : 'Clean');
+      airEl.textContent = `${airLabel} (${airPct}%)`;
+      airEl.className = airPct >= 75 ? 'badge danger' : (airPct >= 40 ? 'badge warn' : 'badge good');
+
+      const armed = params.get('armed') === '1';
+      armEl.textContent = armed ? 'ARMED 🔒' : 'DISARMED 🔓';
+      armEl.className = armed ? 'badge warn' : 'badge good';
+
+      const radar = params.get('radar') === '1';
+      radEl.textContent = radar ? 'Presence Detected ⚠️' : 'Area Clear ✅';
+      radEl.className = radar ? 'badge danger' : 'badge good';
+    }
+    loadEspStatsFromUrl();
 
     function codeInfo(code, isNight = false) {
       if (code === 0) return [isNight ? '🌙' : '☀️', 'Clear Sky'];
@@ -291,7 +310,6 @@
         const currentHour = new Date().getHours();
         const isNowNight = currentHour < 6 || currentHour >= 18;
 
-        // Current weather
         const [icon, label] = codeInfo(data.current.weather_code, isNowNight);
         document.getElementById('skyIcon').textContent = icon;
         document.getElementById('skyText').textContent = label;
@@ -305,7 +323,6 @@
           `Sunset: 🌇 ${sunset}<br>` +
           `Max UV: ${data.daily.uv_index_max[0].toFixed(1)}`;
 
-        // Hourly breakdown for Today (00:00 - 23:00)
         let hourlyHTML = '';
         for (let h = 0; h < 24; h++) {
           const timeLabel = data.hourly.time[h].slice(11, 16);
@@ -326,13 +343,11 @@
         const hourlyContainer = document.getElementById('hourlyList');
         hourlyContainer.innerHTML = hourlyHTML;
 
-        // Scroll current hour smoothly into view
         const activeCard = document.getElementById(`hour-${currentHour}`);
         if (activeCard) {
           hourlyContainer.scrollLeft = Math.max(0, activeCard.offsetLeft - hourlyContainer.offsetLeft - 16);
         }
 
-        // 7-day calculations
         const mins = data.daily.temperature_2m_min;
         const maxs = data.daily.temperature_2m_max;
         const rains = data.daily.precipitation_probability_max;
@@ -384,52 +399,8 @@
       }
     }
 
-    async function loadEspStats() {
-      try {
-        const res = await fetch(`${ESP_BASE}/api/stats`);
-        const s = await res.json();
-
-        const alarmEl = document.getElementById('alarmBadge');
-        const stopBtn = document.getElementById('stopAlarmBtn');
-        if (s.alarmRinging) {
-          alarmEl.textContent = 'RINGING 🔔';
-          alarmEl.className = 'badge danger';
-          stopBtn.style.display = 'block';
-        } else if (s.alarmSet) {
-          alarmEl.textContent = `${s.alarmTime} ⏰`;
-          alarmEl.className = 'badge warn';
-          stopBtn.style.display = 'none';
-        } else {
-          alarmEl.textContent = 'OFF';
-          alarmEl.className = 'badge';
-          stopBtn.style.display = 'none';
-        }
-
-        const airEl = document.getElementById('airBadge');
-        airEl.textContent = `${s.airLabel} (${s.airPercent}%)`;
-        airEl.className = s.airPercent >= 75 ? 'badge danger' : (s.airPercent >= 40 ? 'badge warn' : 'badge good');
-
-        const armEl = document.getElementById('armBadge');
-        armEl.textContent = s.armed ? 'ARMED 🔒' : 'DISARMED 🔓';
-        armEl.className = s.armed ? 'badge warn' : 'badge good';
-
-        const radEl = document.getElementById('radarBadge');
-        radEl.textContent = s.radar ? 'Presence Detected ⚠️' : 'Area Clear ✅';
-        radEl.className = s.radar ? 'badge danger' : 'badge good';
-      } catch (e) {
-        document.getElementById('alarmBadge').textContent = 'ESP32 Offline';
-      }
-    }
-
-    async function stopAlarm() {
-      await fetch(`${ESP_BASE}/api/alarm_stop`);
-      loadEspStats();
-    }
-
     loadWeather();
-    loadEspStats();
-    setInterval(loadWeather, 1800000); // Refresh weather every 30 min
-    setInterval(loadEspStats, 5000);    // Refresh room sensors every 5 sec
+    setInterval(loadWeather, 1800000);
   </script>
 </body>
 </html>
